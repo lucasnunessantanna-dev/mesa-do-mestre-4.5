@@ -1,0 +1,107 @@
+[
+ {
+  "capability": "code",
+  "source": "TanStack Start app (Lovable template) in ZIP",
+  "outcome": "migrate",
+  "status": "verified",
+  "next_action": ""
+ },
+ {
+  "capability": "schema",
+  "source": "drizzle/migrations 0000-0004",
+  "outcome": "migrate",
+  "status": "verified",
+  "next_action": ""
+ },
+ {
+  "capability": "records",
+  "source": "none in archive (source project started from zero; README says player data not included)",
+  "outcome": "migrate",
+  "status": "pending",
+  "next_action": "request export of characters, campaigns, campaign_players, dice_rolls from the original project's Cloud database"
+ },
+ {
+  "capability": "auth identities",
+  "source": "Lovable Cloud auth (Google + Lovable sign-in) in another project",
+  "outcome": "migrate",
+  "status": "pending",
+  "next_action": "request user export (emails + original IDs)"
+ },
+ {
+  "capability": "authorization",
+  "source": "RLS + security-definer RPCs + guest sessions",
+  "outcome": "migrate",
+  "status": "verified",
+  "next_action": "guest isolation checked in browser; signed-in path awaits a real Google/Lovable sign-in"
+ },
+ {
+  "capability": "uploaded file bytes",
+  "source": "none (no storage used)",
+  "outcome": "not applicable",
+  "status": "verified",
+  "next_action": ""
+ },
+ {
+  "capability": "external providers",
+  "source": "Lovable AI Gateway (openai/gpt-6-astra) for master suggestions",
+  "outcome": "preserve",
+  "status": "verified",
+  "next_action": ""
+ },
+ {
+  "capability": "public endpoints",
+  "source": "none (no /api routes)",
+  "outcome": "not applicable",
+  "status": "verified",
+  "next_action": ""
+ },
+ {
+  "capability": "callbacks",
+  "source": "managed OAuth via cloud-auth-js",
+  "outcome": "migrate",
+  "status": "configured",
+  "next_action": "user to try Google and Lovable sign-in once"
+ },
+ {
+  "capability": "webhooks",
+  "source": "none",
+  "outcome": "not applicable",
+  "status": "verified",
+  "next_action": ""
+ },
+ {
+  "capability": "schedules",
+  "source": "none",
+  "outcome": "not applicable",
+  "status": "verified",
+  "next_action": ""
+ },
+ {
+  "capability": "secrets",
+  "source": "only platform-managed names (Cloud keys, LOVABLE_API_KEY)",
+  "outcome": "replace with this project's managed values",
+  "status": "verified",
+  "next_action": ""
+ },
+ {
+  "capability": "installable app",
+  "source": "manifest.webmanifest + icons, no service worker",
+  "outcome": "migrate",
+  "status": "migrated",
+  "next_action": "user to test install on phone/Windows after publishing"
+ },
+ {
+  "capability": "cutover",
+  "source": "https://mesa-masters-campaign-table.lovable.app",
+  "outcome": "user decision",
+  "status": "pending",
+  "next_action": "publish this project; old address stays with old project"
+ },
+ {
+  "capability": "verification",
+  "source": "28 tests + manual flows",
+  "outcome": "verify",
+  "status": "partly verified",
+  "next_action": "28 tests pass; guest create character/campaign, dice, map, delete, AI helper checked; account sign-in not exercised"
+ }
+]

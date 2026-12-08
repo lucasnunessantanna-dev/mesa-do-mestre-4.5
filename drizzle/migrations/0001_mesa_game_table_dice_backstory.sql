@@ -1,0 +1,50 @@
+CREATE FUNCTION public.delete_character(p_id uuid) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$ BEGIN IF auth.uid() IS NULL THEN RAISE EXCEPTION 'Entre na sua conta.'; END IF; IF NOT EXISTS(SELECT 1 FROM public.characters WHERE id=p_id AND user_id=auth.uid()) THEN RAISE EXCEPTION 'Personagem não encontrado.'; END IF; DELETE FROM public.campaign_players WHERE character_id=p_id AND user_id=auth.uid(); DELETE FROM public.characters WHERE id=p_id AND user_id=auth.uid(); END $$;
+REVOKE EXECUTE ON FUNCTION public.delete_character(uuid) FROM PUBLIC,anon; GRANT EXECUTE ON FUNCTION public.delete_character(uuid) TO authenticated;
+CREATE FUNCTION public.delete_campaign(p_id uuid) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$ BEGIN IF auth.uid() IS NULL THEN RAISE EXCEPTION 'Entre na sua conta.'; END IF; DELETE FROM public.campaigns WHERE id=p_id AND master_id=auth.uid(); IF NOT FOUND THEN RAISE EXCEPTION 'Só o mestre pode excluir esta campanha.'; END IF; END $$;
+REVOKE EXECUTE ON FUNCTION public.delete_campaign(uuid) FROM PUBLIC,anon; GRANT EXECUTE ON FUNCTION public.delete_campaign(uuid) TO authenticated;
+ALTER TABLE public.campaigns ADD COLUMN status text NOT NULL DEFAULT 'lobby', ADD COLUMN map_x numeric NOT NULL DEFAULT 50, ADD COLUMN map_y numeric NOT NULL DEFAULT 50;
+CREATE TABLE public.dice_rolls (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), campaign_id uuid NOT NULL REFERENCES public.campaigns(id) ON DELETE CASCADE, user_id uuid NOT NULL, roller_name text NOT NULL, dice int NOT NULL, sides int NOT NULL, results int[] NOT NULL, total int NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
+CREATE INDEX dice_rolls_campaign_idx ON public.dice_rolls(campaign_id, created_at DESC);
+GRANT ALL ON public.dice_rolls TO service_role;
+ALTER TABLE public.dice_rolls ENABLE ROW LEVEL SECURITY;
+CREATE FUNCTION public.start_game(p_campaign uuid, p_playing boolean) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$ BEGIN IF auth.uid() IS NULL THEN RAISE EXCEPTION 'Entre na sua conta.'; END IF; UPDATE public.campaigns SET status=CASE WHEN p_playing THEN 'playing' ELSE 'lobby' END WHERE id=p_campaign AND master_id=auth.uid(); IF NOT FOUND THEN RAISE EXCEPTION 'Só o mestre pode iniciar o jogo.'; END IF; END $$;
+CREATE FUNCTION public.move_party(p_campaign uuid, p_x numeric, p_y numeric) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$ BEGIN IF auth.uid() IS NULL THEN RAISE EXCEPTION 'Entre na sua conta.'; END IF; UPDATE public.campaigns SET map_x=greatest(0,least(100,p_x)), map_y=greatest(0,least(100,p_y)) WHERE id=p_campaign AND master_id=auth.uid(); IF NOT FOUND THEN RAISE EXCEPTION 'Só o mestre pode mover o grupo.'; END IF; END $$;
+CREATE FUNCTION public.roll_dice(p_campaign uuid, p_dice int, p_sides int) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$ DECLARE v_name text; v_results int[]; v_master uuid; BEGIN
+IF auth.uid() IS NULL THEN RAISE EXCEPTION 'Entre na sua conta.'; END IF;
+IF p_dice<1 OR p_dice>20 OR p_sides NOT IN (4,6,8,10,12,20,100) THEN RAISE EXCEPTION 'Dados inválidos.'; END IF;
+SELECT master_id INTO v_master FROM public.campaigns WHERE id=p_campaign AND id IN (SELECT public.my_campaign_ids()); IF NOT FOUND THEN RAISE EXCEPTION 'Sem acesso à campanha.'; END IF;
+IF v_master=auth.uid() THEN v_name:='Mestre'; ELSE SELECT character_name INTO v_name FROM public.campaign_players WHERE campaign_id=p_campaign AND user_id=auth.uid() LIMIT 1; END IF;
+SELECT array_agg(1+floor(random()*p_sides)::int) INTO v_results FROM generate_series(1,p_dice);
+INSERT INTO public.dice_rolls(campaign_id,user_id,roller_name,dice,sides,results,total) VALUES (p_campaign,auth.uid(),coalesce(v_name,'Jogador'),p_dice,p_sides,v_results,(SELECT sum(x) FROM unnest(v_results) x));
+RETURN to_jsonb(v_results); END $$;
+CREATE FUNCTION public.room_state(p_campaign uuid) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$ DECLARE v_room public.campaigns; v_rolls jsonb; BEGIN
+SELECT * INTO v_room FROM public.campaigns WHERE id=p_campaign AND id IN (SELECT public.my_campaign_ids()); IF NOT FOUND THEN RAISE EXCEPTION 'Sem acesso.'; END IF;
+SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]'::jsonb) INTO v_rolls FROM (SELECT id,roller_name,dice,sides,results,total,created_at FROM public.dice_rolls WHERE campaign_id=p_campaign ORDER BY created_at DESC LIMIT 15) t;
+RETURN jsonb_build_object('status',v_room.status,'map_x',v_room.map_x,'map_y',v_room.map_y,'rolls',v_rolls); END $$;
+REVOKE EXECUTE ON FUNCTION public.start_game(uuid,boolean), public.move_party(uuid,numeric,numeric), public.roll_dice(uuid,int,int), public.room_state(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.start_game(uuid,boolean), public.move_party(uuid,numeric,numeric), public.roll_dice(uuid,int,int), public.room_state(uuid) TO authenticated, service_role;
+ALTER TABLE public.campaign_players ADD COLUMN backstory text NOT NULL DEFAULT '';
+CREATE FUNCTION public.set_backstory(p_campaign uuid, p_text text) RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$ BEGIN IF auth.uid() IS NULL THEN RAISE EXCEPTION 'Entre na sua conta.'; END IF; IF length(p_text)>4000 THEN RAISE EXCEPTION 'História muito longa.'; END IF; UPDATE public.campaign_players SET backstory=p_text WHERE campaign_id=p_campaign AND user_id=auth.uid(); IF NOT FOUND THEN RAISE EXCEPTION 'Você não está nesta campanha.'; END IF; END $$;
+REVOKE EXECUTE ON FUNCTION public.set_backstory(uuid,text) FROM PUBLIC, anon; GRANT EXECUTE ON FUNCTION public.set_backstory(uuid,text) TO authenticated, service_role;
+CREATE FUNCTION public.guest_action(p_hash text,p_action text,p_data jsonb DEFAULT '{}'::jsonb) RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=public AS $$ DECLARE v_uid uuid; v_room public.campaigns; v_result jsonb; BEGIN
+SELECT id INTO v_uid FROM public.guest_sessions WHERE token_hash=p_hash AND expires_at>now(); IF v_uid IS NULL THEN RAISE EXCEPTION 'Sessão de convidado encerrada. Entre novamente como convidado.'; END IF;
+PERFORM set_config('request.jwt.claim.sub',v_uid::text,true); PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',v_uid,'role','authenticated')::text,true);
+CASE p_action
+WHEN 'identity' THEN RETURN jsonb_build_object('id',v_uid);
+WHEN 'end' THEN UPDATE public.guest_sessions SET expires_at=now() WHERE id=v_uid; RETURN 'true'::jsonb;
+WHEN 'characters' THEN SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]'::jsonb) INTO v_result FROM (SELECT id,name,class_id,hp,mana,coins,clan FROM public.characters WHERE user_id=v_uid ORDER BY created_at DESC LIMIT 100) t; RETURN v_result;
+WHEN 'save' THEN RETURN to_jsonb(public.create_character_with_clan(p_data->>'name',p_data->>'classId',p_data->>'clan'));
+WHEN 'create' THEN RETURN to_jsonb(public.create_campaign(p_data->>'name'));
+WHEN 'join' THEN RETURN public.join_campaign(p_data->>'code',(p_data->>'characterId')::uuid);
+WHEN 'delete_character' THEN PERFORM public.delete_character((p_data->>'id')::uuid); RETURN 'true'::jsonb;
+WHEN 'delete_campaign' THEN PERFORM public.delete_campaign((p_data->>'id')::uuid); RETURN 'true'::jsonb;
+WHEN 'leave' THEN PERFORM public.leave_campaign((p_data->>'id')::uuid); RETURN 'true'::jsonb;
+WHEN 'start_game' THEN PERFORM public.start_game((p_data->>'id')::uuid,(p_data->>'playing')::boolean); RETURN 'true'::jsonb;
+WHEN 'move_party' THEN PERFORM public.move_party((p_data->>'id')::uuid,(p_data->>'x')::numeric,(p_data->>'y')::numeric); RETURN 'true'::jsonb;
+WHEN 'backstory' THEN PERFORM public.set_backstory((p_data->>'id')::uuid,p_data->>'text'); RETURN 'true'::jsonb;
+WHEN 'roll' THEN RETURN public.roll_dice((p_data->>'id')::uuid,(p_data->>'dice')::int,(p_data->>'sides')::int);
+WHEN 'campaigns' THEN SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]'::jsonb) INTO v_result FROM (SELECT id,name,code,master_id,created_at FROM public.campaigns WHERE id IN (SELECT public.my_campaign_ids()) ORDER BY created_at DESC LIMIT 100) t; RETURN v_result;
+WHEN 'room' THEN SELECT * INTO v_room FROM public.campaigns WHERE id=(p_data->>'id')::uuid AND id IN (SELECT public.my_campaign_ids()); IF NOT FOUND THEN RAISE EXCEPTION 'Campanha não encontrada ou sem acesso.'; END IF; SELECT coalesce(jsonb_agg(to_jsonb(t)),'[]'::jsonb) INTO v_result FROM (SELECT id,user_id,character_name,class_id,hp,mana,clan,backstory FROM public.campaign_players WHERE campaign_id=v_room.id ORDER BY joined_at LIMIT 6) t; RETURN jsonb_build_object('id',v_room.id,'name',v_room.name,'code',v_room.code,'master_id',v_room.master_id,'players',v_result,'isMaster',v_room.master_id=v_uid) || public.room_state(v_room.id);
+ELSE RAISE EXCEPTION 'Ação inválida.'; END CASE; END $$;
+REVOKE ALL ON FUNCTION public.guest_action(text,text,jsonb) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION public.guest_action(text,text,jsonb) TO service_role;

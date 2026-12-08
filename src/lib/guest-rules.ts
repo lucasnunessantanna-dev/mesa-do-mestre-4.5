@@ -1,0 +1,8 @@
+import { z } from "zod";
+
+export const guestTokenSchema = z.string().regex(/^[0-9a-f]{64}$/);
+export const guestIdentitySchema = z.object({ id: z.uuid() });
+export const guestCharacterSchema = z.object({ id: z.uuid(), name: z.string(), class_id: z.string(), hp: z.number(), mana: z.number(), coins: z.number(), clan: z.string(), forca: z.number().nullable(), defesa: z.number().nullable(), agilidade: z.number().nullable(), pericia: z.number().nullable(), percepcao: z.number().nullable() });
+export const guestCampaignSchema = z.object({ id: z.uuid(), name: z.string(), code: z.string(), master_id: z.uuid(), created_at: z.string() });
+export const roomStateSchema = z.object({ status: z.enum(["lobby", "playing"]), map_x: z.coerce.number(), map_y: z.coerce.number(), rolls: z.array(z.object({ id: z.uuid(), roller_name: z.string(), dice: z.number(), sides: z.number(), results: z.array(z.number()), total: z.number(), created_at: z.string() })), scene: z.string(), notes: z.array(z.object({ player_id: z.uuid(), body: z.string(), shared: z.boolean() })), items: z.array(z.object({ id: z.uuid(), player_id: z.uuid().nullable(), name: z.string() })) });
+export const guestRoomSchema = guestCampaignSchema.omit({ created_at: true }).extend(roomStateSchema.shape).extend({ isMaster: z.boolean(), players: z.array(z.object({ id: z.uuid(), user_id: z.uuid(), character_name: z.string(), class_id: z.string(), hp: z.number(), mana: z.number(), clan: z.string(), backstory: z.string() })) });
